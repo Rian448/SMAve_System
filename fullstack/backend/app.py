@@ -5917,7 +5917,7 @@ def job_order_cost(items):
 
 
 # Shown with labor lines but owned by the worker assignment, so never stored on the order
-TRANSIENT_ITEM_KEYS = ('assignmentStatus', 'scheduledDate')
+TRANSIENT_ITEM_KEYS = ('assignmentStatus', 'scheduledDate', 'hoursWorked')
 
 
 def items_with_assignment_status(order):
@@ -5931,6 +5931,11 @@ def items_with_assignment_status(order):
             if a:
                 it['assignmentStatus'] = a.status
                 it['scheduledDate'] = a.scheduled_date.isoformat() if a.scheduled_date else None
+                # The time the worker recorded: approved, or submitted and waiting
+                if a.status == 'completed':
+                    it['hoursWorked'] = a.hours_worked
+                elif a.status == 'submitted':
+                    it['hoursWorked'] = (submission_to_dict(a) or {}).get('hours')
     return items
 
 
