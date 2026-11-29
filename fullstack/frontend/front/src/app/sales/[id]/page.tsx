@@ -17,6 +17,7 @@ import ExtraMaterialDialog from '@/components/ExtraMaterialDialog';
 import JobOrderDelivery from '@/components/JobOrderDelivery';
 import { DELIVERY_ENABLED, WORKER_MANAGEMENT_PERMS } from '@/lib/permissions';
 import { useConfirm } from '@/components/ConfirmDialog';
+import { formatDuration } from '@/components/TaskFinishForm';
 import { exactPeso } from '@/lib/format';
 import SeatRowsEditor from '@/components/SeatRowsEditor';
 import { loadSlipRows, toSavedSlipRows, type SlipRow } from '@/lib/slipRows';
@@ -26,6 +27,11 @@ type EditableJobOrderItem = JobOrderItem & {
   materialId?: number;
   category: 'material' | 'labor' | 'expense';
 };
+
+/** Workers' pay on this page (rates, labor cost and what each worker was paid). Hidden for
+ *  now; set to true to show it again (the totals here then include labor too). Pay is still
+ *  saved, and still counts in Costing and the Owner Dashboard. */
+const SHOW_LABOR_PAY: boolean = false;
 
 const PAY_UNIT: Record<string, { qty: string; rate: string }> = {
   per_hour: { qty: 'Hours', rate: 'Rate / hr' },
@@ -187,6 +193,7 @@ export default function JobOrderDetailPage() {
             actualLaborCost: item.actualLaborCost,
             assignmentStatus: item.assignmentStatus,
             scheduledDate: item.scheduledDate,
+            hoursWorked: item.hoursWorked,
           };
         })
       : [blankItem];
@@ -765,6 +772,7 @@ export default function JobOrderDetailPage() {
   const unfinishedWorkers = laborLines.filter(i => i.assignmentId && i.assignmentStatus !== 'completed').length;
   const laborEstimateTotal = laborLines.reduce((t, i) => t + i.estimatedLaborCost, 0);
   const anyActualLabor = laborLines.some(i => i.hasActualLabor);
+  const costItems = SHOW_LABOR_PAY ? itemBreakdown : itemBreakdown.filter(i => i.category !== 'labor');
 
   const partsTotal = (category: EditableJobOrderItem['category'], field: 'materialCost' | 'laborCost') =>
     editingParts
@@ -794,7 +802,9 @@ export default function JobOrderDetailPage() {
 
   // Financial summary (shown when completed/delivered). VAT is collected for the
   // government, so profit is measured on the price before VAT.
-  const actualExpenses = materialSubtotal + laborSubtotal + expenseSubtotal;
+  // With workers' pay hidden, labor is left out so the lines shown add up (the profit is
+  // then labelled "before labor"); Costing and the Owner Dashboard still count it
+  const actualExpenses = materialSubtotal + (SHOW_LABOR_PAY ? laborSubtotal : 0) + expenseSubtotal;
   const finalPrice = jobOrder.totalPrice || 0;
   const revenue = price.net;
   const grossProfit = revenue - actualExpenses;
@@ -806,7 +816,7 @@ export default function JobOrderDetailPage() {
 
   const costParts = [
     { label: 'Materials', value: materialSubtotal, color: '#3b82f6' },
-    { label: 'Labor', value: laborSubtotal, color: '#011c72' },
+    ...(SHOW_LABOR_PAY ? [{ label: 'Labor', value: laborSubtotal, color: '#011c72' }] : []),
     { label: 'Other expenses', value: expenseSubtotal, color: '#f59e0b' },
   ];
 
@@ -1383,9 +1393,9 @@ export default function JobOrderDetailPage() {
                 </h2>
                 <p className="text-xs text-gray-500 mt-1 max-w-2xl">
                   {seesLaborCost
-                    ? <>Who is doing the work and what it costs. These are the same assignments as in Worker Management —
+                    ? <>Who is doing the work{SHOW_LABOR_PAY && ' and what it costs'}. These are the same assignments as in Worker Management —
                       a worker added in either place shows up in both. Workers start and finish their tasks from their own
-                      account, and what they were actually paid is filled in here once an administrator approves the work.</>
+                      account{SHOW_LABOR_PAY && ', and what they were actually paid is filled in here once an administrator approves the work'}.</>
                     : 'Who is working on this job and how far along each task is.'}
                 </p>
               </div>
@@ -1415,7 +1425,7 @@ export default function JobOrderDetailPage() {
             </div>
 
             <div className="overflow-x-auto border border-gray-200 rounded-lg">
-              <table className={`w-full ${seesLaborCost ? 'min-w-[760px]' : 'min-w-[480px]'}`}>
+              <table className={`w-full ${!seesLaborCost ? 'min-w-[480px]' : SHOW_LABOR_PAY ? 'min-w-[760px]' : 'min-w-[560px]'}`}>
                 <thead className="bg-gray-50">
                   <tr>
                     <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider w-[24%]">Task</th>
@@ -1423,9 +1433,11 @@ export default function JobOrderDetailPage() {
                     <th className="px-3 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Status</th>
                     {seesLaborCost && (
                       <>
-                        <th className="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-20">Qty</th>
-                        <th className="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-28">Rate (₱)</th>
-                        <th className="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-28">Cost</th>
+                        <th className="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-32">Time / Qty</th>
+                        {SHOW_LABOR_PAY && (<>
+                          <th className="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-28">Rate (₱)</th>
+                          <th className="px-3 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider w-28">Cost</th>
+                        </>)}
                         <th className="px-3 py-3 w-12"></th>
                       </>
                     )}
@@ -1507,11 +1519,19 @@ export default function JobOrderDetailPage() {
                                   onChange={(e) => updateOrderPart(globalIndex, 'quantity', e.target.value)}
                                   className="w-16 px-2 py-2 rounded-lg border border-gray-200 bg-white text-sm text-gray-900 text-right"
                                   aria-label={unit.qty} />
+                              ) : part.hoursWorked != null ? (
+                                // The time the worker recorded replaces the plan
+                                <p className="text-sm text-gray-900 whitespace-nowrap">{formatDuration(part.hoursWorked)}</p>
                               ) : (
                                 <p className="text-sm text-gray-900">{part.quantity}</p>
                               )}
-                              <p className="text-[10px] text-gray-400 mt-0.5">{unit.qty.toLowerCase()}</p>
+                              <p className="text-[10px] text-gray-400 mt-0.5">
+                                {part.hoursWorked != null
+                                  ? (part.assignmentStatus === 'submitted' ? 'submitted' : 'worked')
+                                  : `planned ${unit.qty.toLowerCase()}`}
+                              </p>
                             </td>
+                            {SHOW_LABOR_PAY && (<>
                             {/* The worker's rate from Worker Management: changed there, not here */}
                             <td className="px-3 py-3 text-right" title="Set in Worker Management">
                               <p className="text-sm text-gray-900">{formatCurrency(Number(part.laborCost) || 0)}</p>
@@ -1532,6 +1552,7 @@ export default function JobOrderDetailPage() {
                                 </>
                               )}
                             </td>
+                            </>)}
                             <td className="px-3 py-3 text-center">
                               {editable && (
                                 <button type="button" onClick={() => removeOrderPart(globalIndex)}
@@ -1551,14 +1572,14 @@ export default function JobOrderDetailPage() {
                   })}
                   {!editingParts.some(p => p.category === 'labor') && (
                     <tr>
-                      <td colSpan={seesLaborCost ? 7 : 3} className="px-4 py-6 text-center text-sm text-gray-400">
+                      <td colSpan={!seesLaborCost ? 3 : SHOW_LABOR_PAY ? 7 : 5} className="px-4 py-6 text-center text-sm text-gray-400">
                         No workers on this job yet.
                         {canEditLabor && ' Click "Assign Worker", or drag the job onto a worker in Worker Management.'}
                       </td>
                     </tr>
                   )}
                 </tbody>
-                {seesLaborCost && editingParts.some(p => p.category === 'labor') && (
+                {SHOW_LABOR_PAY && seesLaborCost && editingParts.some(p => p.category === 'labor') && (
                   <tfoot className="bg-[#eef1fb]">
                     <tr>
                       <td colSpan={5} className="px-3 py-2.5 text-right text-xs font-semibold text-[#011c72] uppercase tracking-wide">
@@ -1893,7 +1914,7 @@ export default function JobOrderDetailPage() {
               Cost Breakdown
             </h2>
 
-            {itemBreakdown.length > 0 ? (
+            {costItems.length > 0 ? (
               <div className="overflow-x-auto border border-gray-200 rounded-lg mb-5">
                 <table className="w-full min-w-[600px]">
                   <thead className="bg-gray-50">
@@ -1902,21 +1923,23 @@ export default function JobOrderDetailPage() {
                       <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Qty</th>
                       <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Unit Price</th>
                       <th className="px-4 py-3 text-right text-xs font-medium text-blue-500 uppercase tracking-wider">Material Cost</th>
-                      <th className="px-4 py-3 text-right text-xs font-medium text-amber-500 uppercase tracking-wider">Labor Cost</th>
+                      {SHOW_LABOR_PAY && <th className="px-4 py-3 text-right text-xs font-medium text-amber-500 uppercase tracking-wider">Labor Cost</th>}
                       <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Line Price</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100">
-                    {itemBreakdown.map((item, index) => (
+                    {costItems.map((item, index) => (
                       <tr key={`${item.name}-${index}`} className="hover:bg-gray-50 transition-colors">
                         <td className="px-4 py-3 text-sm font-medium text-gray-900">{item.name || `Item ${index + 1}`}</td>
                         <td className="px-4 py-3 text-sm text-right text-gray-600">{item.quantity}</td>
                         <td className="px-4 py-3 text-sm text-right text-gray-600">{formatCurrency(item.unitPrice)}</td>
                         <td className="px-4 py-3 text-sm text-right text-blue-600">{formatCurrency(item.lineMaterialCost + item.lineExpenseCost)}</td>
+                        {SHOW_LABOR_PAY && (
                         <td className="px-4 py-3 text-sm text-right text-[#011c72]">
                           {formatCurrency(item.lineLaborCost)}
                           {item.hasActualLabor && <span className="block text-[10px] text-green-700">actual pay</span>}
                         </td>
+                        )}
                         <td className="px-4 py-3 text-sm text-right font-semibold text-gray-900">{formatCurrency(item.linePrice)}</td>
                       </tr>
                     ))}
@@ -1927,11 +1950,12 @@ export default function JobOrderDetailPage() {
               <p className="text-sm text-gray-500 mb-5">No material or item details recorded for this order.</p>
             )}
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+            <div className={`grid gap-4 ${SHOW_LABOR_PAY ? 'grid-cols-2 md:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3'}`}>
               <div className="bg-blue-50 rounded-xl p-4 text-center border border-blue-100">
                 <p className="text-xs font-medium text-blue-600 mb-1">Material Cost</p>
                 <p className="text-xl font-bold text-blue-700">{formatCurrency(materialSubtotal)}</p>
               </div>
+              {SHOW_LABOR_PAY && (
               <div className="bg-[#eef1fb] rounded-xl p-4 text-center border border-[#dde6ff]">
                 <p className="text-xs font-medium text-[#011c72] mb-1">Labor Cost</p>
                 <p className="text-xl font-bold text-[#011c72]">{formatCurrency(laborSubtotal)}</p>
@@ -1939,6 +1963,7 @@ export default function JobOrderDetailPage() {
                   <p className="text-[11px] text-gray-500 mt-0.5">est. {formatCurrency(laborEstimateTotal)}</p>
                 )}
               </div>
+              )}
               <div className="bg-amber-50 rounded-xl p-4 text-center border border-amber-100">
                 <p className="text-xs font-medium text-amber-700 mb-1">Other Expenses</p>
                 <p className="text-xl font-bold text-amber-700">{formatCurrency(expenseSubtotal)}</p>
@@ -2448,7 +2473,7 @@ export default function JobOrderDetailPage() {
                 )}
 
                 {/* Labor */}
-                {itemBreakdown.some(i => i.lineLaborCost > 0) && (
+                {SHOW_LABOR_PAY && itemBreakdown.some(i => i.lineLaborCost > 0) && (
                   <div className="mb-4">
                     <p className="flex items-center gap-1.5 text-xs font-semibold text-[#011c72] mb-2">
                       <span className="w-2 h-2 rounded-full bg-[#011c72] inline-block"></span>
@@ -2551,7 +2576,7 @@ export default function JobOrderDetailPage() {
                 }`}>
                   <div className="flex items-center justify-between mb-2">
                     <span className={`text-xs font-semibold uppercase tracking-wider ${isProfit ? 'text-green-600' : 'text-red-600'}`}>
-                      {isProfit ? 'Gross Profit' : 'Net Loss'}
+                      {isProfit ? 'Gross Profit' : 'Net Loss'}{!SHOW_LABOR_PAY && ' (before labor)'}
                     </span>
                     <svg className={`w-5 h-5 ${isProfit ? 'text-green-500' : 'text-red-500'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
                       {isProfit

@@ -809,6 +809,8 @@ export interface JobOrderItem {
   /** Read-only, from the linked worker assignment (not stored on the order) */
   assignmentStatus?: AssignmentStatus;
   scheduledDate?: string | null;
+  /** The time the worker recorded (once submitted or approved) */
+  hoursWorked?: number | null;
 }
 
 /** Material, labor or other expense. Older orders didn't store it: a line with only labor cost is labor. */
