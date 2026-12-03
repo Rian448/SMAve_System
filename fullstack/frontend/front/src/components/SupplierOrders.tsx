@@ -447,7 +447,7 @@ function OrderCard({ order: o, onSaved, onError }: {
                 </p>
               )}
               <label className="block">
-                <span className="block text-xs font-medium text-gray-600 mb-1">Delivery receipt / note (optional)</span>
+                <span className="block text-xs font-medium text-gray-600 mb-1">note (optional)</span>
                 <input type="text" value={sendNote} maxLength={255} onChange={e => setSendNote(e.target.value)}
                   placeholder="e.g. DR-1001, sent via truck"
                   className="w-full px-3 py-2 rounded-lg border border-gray-200 bg-white text-sm text-gray-900" />
