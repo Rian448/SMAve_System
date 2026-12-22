@@ -24,15 +24,41 @@ const CONFIDENCE: Record<string, string> = {
   high: 'bg-green-100 text-green-700', medium: 'bg-amber-100 text-amber-700', low: 'bg-gray-100 text-gray-600',
 };
 
+/** A fixed colour per unit, so a unit keeps its colour across months and visits */
+const UNIT_COLORS: Record<string, string> = {
+  yd: '#0d9488', sheets: '#dc2626', cans: '#2563eb', boxes: '#d97706', cones: '#9333ea', kg: '#16a34a',
+};
+const SPARE_COLORS = ['#db2777', '#0891b2', '#65a30d', '#7c3aed', '#ea580c', '#475569'];
+const ALL = '__all';
+
 /**
- * Material usage by month: grey = actual, blue = what the AI projects. Hovering a bar
- * shows the month's top materials; clicking it opens the month's full breakdown (for a
- * projected month, each material's forecast with its stock outlook).
+ * Material usage by month, one unit at a time (yards, boxes, cans… are never added
+ * together) or every unit side by side in its own colour. Grey/solid = actual, blue/dashed
+ * = what the AI projects. Hovering a bar shows the month's top materials; clicking it opens
+ * the month's full breakdown (for a projected month, each material's forecast and stock outlook).
  */
 export default function UsageTrendChart({ months }: { months: UsageTrendMonth[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const [open, setOpen] = useState<UsageTrendMonth | null>(null);
-  const maxVal = Math.max(...months.map(m => m.total), 1);
+  // Every unit used in any month, yards first
+  const allUnits = unitChips(months.flatMap(m => m.materials || [])).map(([u]) => u);
+  const [unitSel, setUnitSel] = useState<string>('');
+  const showAll = unitSel === ALL && allUnits.length > 0;
+  const unit = !showAll && unitSel && allUnits.includes(unitSel) ? unitSel : (allUnits[0] ?? '');
+  let spare = 0;
+  const colorOf = new Map(allUnits.map(u => [u, UNIT_COLORS[u] || SPARE_COLORS[spare++ % SPARE_COLORS.length]]));
+
+  // Per month, per unit: the materials and their total
+  const byUnit = months.map(m => new Map(allUnits.map(u => {
+    const mats = (m.materials || []).filter(x => x.unit === u);
+    return [u, { mats, total: mats.reduce((s, x) => s + x.quantity, 0) }] as const;
+  })));
+  const empty = { mats: [] as UsageTrendMaterial[], total: 0 };
+  const cell = (i: number, u: string) => byUnit[i].get(u) || empty;
+  // Each unit is scaled to its own busiest month, since 300 yd and 15 cans can't share an axis
+  const maxOf = new Map(allUnits.map(u => [u, Math.max(...months.map((_, i) => cell(i, u).total), 1)]));
+  const barLabel = (n: number) => (n <= 0 ? '' : unit === 'yd' || n >= 100 ? Math.round(n).toLocaleString('en-PH') : String(Math.round(n * 10) / 10));
+  const barPx = (n: number, max: number) => Math.max((n / max) * 160, n > 0 ? 4 : 0);
 
   useEffect(() => {
     if (!open) return;
@@ -43,30 +69,83 @@ export default function UsageTrendChart({ months }: { months: UsageTrendMonth[] 
 
   return (
     <>
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+        {/* Legend: actual vs projected, or each unit's colour when every unit is shown */}
+        {showAll ? (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5">
+            {allUnits.map(u => (
+              <div key={u} className="flex items-center gap-1.5">
+                <div className="w-3 h-3 rounded-sm" style={{ background: colorOf.get(u) }} />
+                <span className="text-xs text-gray-600">{unitName(u)}</span>
+              </div>
+            ))}
+            <div className="flex items-center gap-1.5">
+              <div className="w-3 h-3 rounded-sm bg-gray-400/50 border-t-2 border-dashed border-gray-700" />
+              <span className="text-xs text-gray-500">Faded = AI projected</span>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-1.5">
+              <div className="w-3 h-3 rounded-sm bg-zinc-400" />
+              <span className="text-xs text-gray-500">Actual</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <div className="w-3 h-3 rounded-sm bg-[#4a6aff]" />
+              <span className="text-xs text-gray-500">AI Projected</span>
+            </div>
+          </div>
+        )}
+        {allUnits.length > 0 && (
+          <label className="ml-auto flex items-center gap-2 text-xs text-gray-500">
+            Unit
+            <select value={showAll ? ALL : unit} onChange={e => setUnitSel(e.target.value)}
+              className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#011c72]/30">
+              {allUnits.map(u => <option key={u} value={u}>{unitName(u)} ({u})</option>)}
+              {allUnits.length > 1 && <option value={ALL}>All units (side by side)</option>}
+            </select>
+          </label>
+        )}
+      </div>
+
       {/* Columns may shrink below their labels' width, so all months fit on a phone */}
       <div className="h-56 flex items-end gap-1 sm:gap-2">
         {months.map((m, i) => {
-          const heightPct = (m.total / maxVal) * 100;
-          const top = (m.materials || []).slice(0, 3);
+          const { mats, total } = cell(i, unit);
+          const top = mats.slice(0, 3);
           // Tooltips near the right edge open to the left so they stay on screen
           const align = i >= months.length - 2 ? 'right-0' : i <= 1 ? 'left-0' : 'left-1/2 -translate-x-1/2';
           return (
             <div key={m.month} className="relative flex-1 min-w-0 flex flex-col items-center gap-1">
               <span className="text-[10px] sm:text-xs text-gray-400 truncate w-full text-center">
-                {m.total > 0 ? Math.round(m.total) : ''}
+                {showAll ? ' ' : barLabel(total)}
               </span>
               <button type="button"
                 onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(h => (h === i ? null : h))}
                 onFocus={() => setHover(i)} onBlur={() => setHover(h => (h === i ? null : h))}
                 onClick={() => { setHover(null); setOpen(m); }}
                 aria-label={`${fmtMonth(m.month, true)}: ${m.projected ? 'projected' : 'actual'} usage, details`}
-                className="w-full flex items-end cursor-pointer focus:outline-none" style={{ height: '160px' }}>
-                <div
-                  className={`w-full rounded-t-md transition-all duration-300 ${m.projected
-                    ? 'bg-[#4a6aff]/70 border-t-2 border-dashed border-[#011c72] hover:bg-[#4a6aff]'
-                    : 'bg-zinc-300 hover:bg-zinc-400'} ${hover === i ? 'ring-2 ring-[#011c72]/40' : ''}`}
-                  style={{ height: `${Math.max(heightPct * 1.6, m.total > 0 ? 4 : 0)}px` }}
-                />
+                className={`w-full flex items-end cursor-pointer focus:outline-none ${showAll ? `gap-px rounded-t-md ${hover === i ? 'bg-gray-100' : ''}` : ''}`}
+                style={{ height: '160px' }}>
+                {showAll ? allUnits.map(u => {
+                  const t = cell(i, u).total;
+                  const color = colorOf.get(u);
+                  return (
+                    <div key={u} className="flex-1 min-w-0 rounded-t-sm transition-all duration-300"
+                      style={{
+                        height: `${barPx(t, maxOf.get(u) || 1)}px`, background: color,
+                        opacity: m.projected ? 0.5 : 1,
+                        borderTop: m.projected && t > 0 ? `2px dashed ${color}` : undefined,
+                      }} />
+                  );
+                }) : (
+                  <div
+                    className={`w-full rounded-t-md transition-all duration-300 ${m.projected
+                      ? 'bg-[#4a6aff]/70 border-t-2 border-dashed border-[#011c72] hover:bg-[#4a6aff]'
+                      : 'bg-zinc-300 hover:bg-zinc-400'} ${hover === i ? 'ring-2 ring-[#011c72]/40' : ''}`}
+                    style={{ height: `${barPx(total, maxOf.get(unit) || 1)}px` }}
+                  />
+                )}
               </button>
               <span className="text-[10px] sm:text-xs text-gray-500 truncate w-full text-center">{fmtMonth(m.month)}</span>
 
@@ -79,20 +158,40 @@ export default function UsageTrendChart({ months }: { months: UsageTrendMonth[] 
                       {m.projected ? 'AI projected' : 'Actual'}
                     </span>
                   </p>
-                  <p className="text-[11px] text-gray-500 mt-0.5">{unitTotals(m.materials || []) || 'No usage'}</p>
-                  {top.length > 0 && (
+                  {showAll ? (
                     <ul className="mt-2 space-y-1">
-                      {top.map(t => (
-                        <li key={`${t.itemId}-${t.name}`} className="flex justify-between gap-2 text-[11px]">
-                          <span className="truncate text-gray-700">{t.name}</span>
-                          <span className="shrink-0 font-medium text-gray-900">{qty(t.quantity, t.unit)}</span>
+                      {allUnits.map(u => (
+                        <li key={u} className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="flex items-center gap-1.5 text-gray-700">
+                            <span className="w-2 h-2 rounded-sm" style={{ background: colorOf.get(u) }} />
+                            {unitName(u)}
+                          </span>
+                          <span className="shrink-0 font-medium text-gray-900">
+                            {cell(i, u).total > 0 ? qty(cell(i, u).total, u) : '—'}
+                          </span>
                         </li>
                       ))}
                     </ul>
+                  ) : (
+                    <>
+                      <p className="text-[11px] text-gray-500 mt-0.5">
+                        {total > 0 ? `${unitName(unit)}: ${qty(total, unit)}` : `No ${unitName(unit).toLowerCase()} used`}
+                      </p>
+                      {top.length > 0 && (
+                        <ul className="mt-2 space-y-1">
+                          {top.map(t => (
+                            <li key={`${t.itemId}-${t.name}`} className="flex justify-between gap-2 text-[11px]">
+                              <span className="truncate text-gray-700">{t.name}</span>
+                              <span className="shrink-0 font-medium text-gray-900">{qty(t.quantity, t.unit)}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
                   )}
-                  {m.projected && (m.materials || []).some(x => x.runsOutThisMonth) && (
+                  {m.projected && (showAll ? m.materials || [] : mats).some(x => x.runsOutThisMonth) && (
                     <p className="mt-1.5 text-[11px] text-red-600">
-                      {(m.materials || []).filter(x => x.runsOutThisMonth).length} forecast to run out this month
+                      {(showAll ? m.materials || [] : mats).filter(x => x.runsOutThisMonth).length} forecast to run out this month
                     </p>
                   )}
                   <p className="mt-2 text-[10px] text-gray-400">Click for the full details</p>
@@ -102,8 +201,13 @@ export default function UsageTrendChart({ months }: { months: UsageTrendMonth[] 
           );
         })}
       </div>
+      {showAll && (
+        <p className="mt-2 text-[11px] text-gray-400 text-center">
+          Each unit is scaled to its own busiest month; hover a month for the amounts.
+        </p>
+      )}
 
-      {open && <MonthDetails month={open} onClose={() => setOpen(null)} />}
+      {open && <MonthDetails month={open} initialView={showAll ? 'units' : unit || 'units'} onClose={() => setOpen(null)} />}
     </>
   );
 }
@@ -120,11 +224,24 @@ const unitChips = (list: UsageTrendMaterial[]) => {
   return [...sums.entries()].sort(([a], [b]) => (a === 'yd' ? -1 : b === 'yd' ? 1 : a.localeCompare(b)));
 };
 
-function MonthDetails({ month: m, onClose }: { month: UsageTrendMonth; onClose: () => void }) {
+const UNIT_NAMES: Record<string, string> = { yd: 'Yards', kg: 'Kilograms', m: 'Meters', pcs: 'Pieces', pc: 'Pieces' };
+const unitName = (u: string) => UNIT_NAMES[u] || (u ? u.charAt(0).toUpperCase() + u.slice(1) : 'Other');
+
+/** 'units' = one table per unit of measure, 'combined' = everything in one table, otherwise a single unit */
+type View = 'units' | 'combined' | string;
+
+function MonthDetails({ month: m, initialView, onClose }: { month: UsageTrendMonth; initialView: View; onClose: () => void }) {
   const list = m.materials || [];
-  const runningOut = list.filter(x => x.runsOutThisMonth);
-  const th = 'px-3 py-2.5 text-[11px] font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap';
-  const td = 'px-3 py-2.5 whitespace-nowrap';
+  const units = unitChips(list);
+  // Opens on the unit the chart was showing, if this month used any of it
+  const [view, setView] = useState<View>(() => (units.some(([u]) => u === initialView) ? initialView : 'units'));
+  const visible = view === 'units' || view === 'combined' ? list : list.filter(x => x.unit === view);
+  const runningOut = visible.filter(x => x.runsOutThisMonth);
+  // Sections to draw: one per unit, unless everything is combined into a single table
+  const sections: { unit: string | null; items: UsageTrendMaterial[] }[] = view === 'combined'
+    ? [{ unit: null, items: list }]
+    : units.filter(([u]) => view === 'units' || u === view).map(([u]) => ({ unit: u, items: list.filter(x => x.unit === u) }));
+  const chipBase = 'px-2 py-0.5 rounded-full text-xs font-medium whitespace-nowrap transition-colors';
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 sm:p-4" onClick={onClose}>
       <div role="dialog" aria-modal="true" aria-labelledby="usage-month-title"
@@ -140,14 +257,30 @@ function MonthDetails({ month: m, onClose }: { month: UsageTrendMonth; onClose: 
             </p>
             {list.length > 0 && (
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {unitChips(list).map(([unit, n]) => (
-                  <span key={unit} className="px-2 py-0.5 rounded-full bg-gray-100 text-xs font-medium text-gray-700 whitespace-nowrap">
+                {/* Each unit's total; clicking one shows only that unit's materials */}
+                {units.map(([unit, n]) => (
+                  <button key={unit} type="button" onClick={() => setView(view === unit ? 'units' : unit)}
+                    title={`Show only ${unitName(unit).toLowerCase()}`}
+                    className={`${chipBase} ${view === unit ? 'bg-[#011c72] text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'}`}>
                     {qty(unit === 'yd' ? n : Math.round(n * 10) / 10, unit)}
-                  </span>
+                  </button>
                 ))}
               </div>
             )}
           </div>
+          {list.length > 0 && (
+            <label className="shrink-0 ml-auto flex items-center gap-2 text-xs text-gray-500">
+              <span className="hidden sm:inline">Show</span>
+              <select value={view} onChange={e => setView(e.target.value)}
+                className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm text-gray-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#011c72]/30">
+                <option value="units">All materials, by unit</option>
+                <option value="combined">All materials, combined</option>
+                {units.map(([u]) => (
+                  <option key={u} value={u}>{unitName(u)} only ({list.filter(x => x.unit === u).length})</option>
+                ))}
+              </select>
+            </label>
+          )}
           <button onClick={onClose} aria-label="Close" className="shrink-0 text-gray-400 hover:text-gray-600 text-xl leading-none">✕</button>
         </div>
 
@@ -170,12 +303,37 @@ function MonthDetails({ month: m, onClose }: { month: UsageTrendMonth; onClose: 
 
           {list.length === 0 ? (
             <p className="text-sm text-gray-400 text-center py-8">No material usage recorded for this month.</p>
-          ) : (
-            <Paginated items={list} label="materials">{rows => (
+          ) : sections.map(s => (
+            <section key={s.unit ?? 'combined'}>
+              {s.unit && (
+                <div className="flex items-baseline justify-between gap-2 mb-2">
+                  <h3 className="text-sm font-semibold text-gray-900">
+                    {unitName(s.unit)}
+                    <span className="ml-1.5 text-xs font-normal text-gray-500">
+                      {s.items.length} material{s.items.length === 1 ? '' : 's'}
+                    </span>
+                  </h3>
+                  <span className="text-xs text-gray-500">Total {unitTotals(s.items)}</span>
+                </div>
+              )}
+              <UsageTable items={s.items} projected={!!m.projected} />
+            </section>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function UsageTable({ items, projected }: { items: UsageTrendMaterial[]; projected: boolean }) {
+  const th = 'px-3 py-2.5 text-[11px] font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap';
+  const td = 'px-3 py-2.5 whitespace-nowrap';
+  return (
+            <Paginated items={items} label="materials">{rows => (
             <div className="overflow-x-auto border border-gray-200 rounded-xl">
               <table className="w-full min-w-200 text-sm">
                 <thead className="bg-gray-50">
-                  {m.projected ? (
+                  {projected ? (
                     <tr>
                       <th className={`${th} text-left`}>Material</th>
                       <th className={`${th} text-right`}>Projected use</th>
@@ -206,7 +364,7 @@ function MonthDetails({ month: m, onClose }: { month: UsageTrendMonth; onClose: 
                         </p>
                       </td>
                     );
-                    return m.projected ? (
+                    return projected ? (
                       <tr key={`${x.itemId}-${x.name}`} className={x.runsOutThisMonth ? 'bg-red-50/60' : 'hover:bg-gray-50'}>
                         {nameCell}
                         <td className={`${td} text-right font-medium text-gray-900`}>{qty(x.quantity, x.unit)}</td>
@@ -242,9 +400,5 @@ function MonthDetails({ month: m, onClose }: { month: UsageTrendMonth; onClose: 
               </table>
             </div>
             )}</Paginated>
-          )}
-        </div>
-      </div>
-    </div>
   );
 }

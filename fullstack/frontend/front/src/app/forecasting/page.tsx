@@ -219,16 +219,6 @@ export default function ForecastingPage() {
                   <h3 className="text-lg font-semibold text-gray-900">Material Usage Trend</h3>
                   <p className="text-xs text-gray-500 mt-0.5">Historical consumption + AI-projected future usage</p>
                 </div>
-                <div className="flex items-center gap-4">
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded-sm bg-zinc-400" />
-                    <span className="text-xs text-gray-500">Actual</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <div className="w-3 h-3 rounded-sm bg-[#4a6aff]" />
-                    <span className="text-xs text-gray-500">AI Projected</span>
-                  </div>
-                </div>
               </div>
 
               {data.monthlyUsageTrend.length === 0 ? (
